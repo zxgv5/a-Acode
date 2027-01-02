@@ -1,7 +1,7 @@
 import { foldEffect, foldedRanges } from "@codemirror/language";
 import type { EditorState, StateEffect } from "@codemirror/state";
 import { EditorSelection } from "@codemirror/state";
-import type { EditorView } from "@codemirror/view";
+import { EditorView } from "@codemirror/view";
 
 export interface FoldSpan {
 	fromLine: number;
@@ -17,9 +17,15 @@ export interface SerializedSelection {
 	ranges: SelectionRange[];
 	mainIndex: number;
 }
+/** The text at the top of the editor and how far its row is from the edge. */
+export interface ScrollAnchor {
+	pos: number;
+	offset: number;
+}
 export interface ScrollPosition {
 	scrollTop: number;
 	scrollLeft: number;
+	scrollAnchor: ScrollAnchor | null;
 }
 
 const docTextCache = new WeakMap<object, string>();
@@ -77,20 +83,36 @@ export function getSelection(view: EditorView): SerializedSelection {
  */
 export function getScrollPosition(view: EditorView): ScrollPosition {
 	const { scrollTop, scrollLeft } = view.scrollDOM;
-	return { scrollTop, scrollLeft };
+	return { scrollTop, scrollLeft, scrollAnchor: getScrollAnchor(view) };
 }
 
 /**
  * Set scroll position in CodeMirror editor view
+ *
+ * CodeMirror estimates the height of wrapped lines until they are shown, so
+ * scrollTop can point to other text than when it was saved. It is only used
+ * without an anchor.
  */
 export function setScrollPosition(
 	view: EditorView,
 	scrollTop?: number,
 	scrollLeft?: number,
+	scrollAnchor?: ScrollAnchor | null,
 ): void {
 	const scroller = view.scrollDOM;
 
-	if (typeof scrollTop === "number") {
+	if (scrollAnchor) {
+		const pos = Math.min(scrollAnchor.pos, view.state.doc.length);
+		view.dispatch({
+			effects: EditorView.scrollIntoView(pos, {
+				y: "start",
+				yMargin: scrollAnchor.offset,
+			}),
+		});
+		// Reading the layout scrolls there now instead of on the next frame, as
+		// the position may be read or the state replaced before that.
+		view.elementAtHeight(0);
+	} else if (typeof scrollTop === "number") {
 		scroller.scrollTop = scrollTop;
 	}
 
@@ -198,3 +220,12 @@ export default {
 	restoreFolds,
 	clearSelection,
 };
+
+function getScrollAnchor(view: EditorView): ScrollAnchor | null {
+	if (!view.scrollDOM.clientHeight) return null;
+	const { top } = view.scrollDOM.getBoundingClientRect();
+	const { left } = view.contentDOM.getBoundingClientRect();
+	const pos = view.posAtCoords({ x: left, y: top + 1 }, false);
+	const row = view.coordsAtPos(pos, 1);
+	return row && { pos, offset: row.top - top };
+}

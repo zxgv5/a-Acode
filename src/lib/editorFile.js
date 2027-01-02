@@ -333,6 +333,7 @@ function createSessionProxy(state, file) {
  * @property {object} [cursorPos] cursor position
  * @property {number} [scrollLeft] scroll left
  * @property {number} [scrollTop] scroll top
+ * @property {import("cm/editorUtils").ScrollAnchor} [scrollAnchor] text at the top of the editor, used instead of scrollTop
  * @property {Array<Fold>} [folds] folds
  * @property {boolean} [pinned] pin the tab to prevent accidental closing
  * @property {number} [docVersion] current document version for dirty tracking
@@ -539,6 +540,7 @@ export default class EditorFile {
 	persistInSession = true;
 	lastScrollTop = 0;
 	lastScrollLeft = 0;
+	lastScrollAnchor = null;
 	restoredSelection = null;
 	restoredFolds = null;
 
@@ -766,6 +768,7 @@ export default class EditorFile {
 			this.lastScrollLeft = Number.isFinite(options?.scrollLeft)
 				? options.scrollLeft
 				: 0;
+			this.lastScrollAnchor = options?.scrollAnchor || null;
 			this.restoredSelection = options?.cursorPos || null;
 			this.restoredFolds = options?.folds || null;
 		}

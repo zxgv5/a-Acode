@@ -7,10 +7,16 @@ import { EditorView } from "@codemirror/view";
 import { afterEach, expect, it, vi } from "vitest";
 
 interface ViewportContext extends vm.Context {
+	editor: EditorView;
 	applyFileToEditor(file: object, options?: { forceRecreate?: boolean }): void;
 }
 
 const source = readFileSync("src/lib/editorManager.js", "utf8");
+const SHOWN = {
+	scrollTop: 300,
+	scrollLeft: 0,
+	scrollAnchor: { pos: 6, offset: -4 },
+};
 const NAMES = [
 	"applyFileToEditor",
 	"getRawEditorState",
@@ -21,43 +27,42 @@ const NAMES = [
 
 afterEach(() => document.body.replaceChildren());
 
-it("keeps the document position when the shown file is applied again", () => {
-	const { context, editor, file, restorePixels } = setup();
-	const snapshot = vi.spyOn(editor, "scrollSnapshot");
-	const dispatch = vi.spyOn(editor, "dispatch");
-	const measure = vi.spyOn(editor, "elementAtHeight");
+it("keeps the shown text in place when the shown file is applied again", () => {
+	const { context, file, restoreSaved, getScrollPosition, setScrollPosition } =
+		setup();
 
 	// Startup rebuilds the shown file, then applies it again right away.
 	context.applyFileToEditor(file, { forceRecreate: true });
 	context.applyFileToEditor(file);
 
-	expect(restorePixels).not.toHaveBeenCalled();
-	expect(snapshot).toHaveBeenCalledTimes(2);
-	for (const [index, { value }] of snapshot.mock.results.entries()) {
-		expect(dispatch).toHaveBeenCalledWith({ effects: value });
-		// Each position must be applied before the next one is read.
-		expect(measure.mock.invocationCallOrder[index]).toBeGreaterThan(
-			snapshot.mock.invocationCallOrder[index],
-		);
-	}
-	expect(measure.mock.invocationCallOrder[0]).toBeLessThan(
-		snapshot.mock.invocationCallOrder[1],
+	expect(restoreSaved).not.toHaveBeenCalled();
+	expect(getScrollPosition).toHaveBeenCalledTimes(2);
+	expect(setScrollPosition).toHaveBeenCalledTimes(2);
+	expect(setScrollPosition).toHaveBeenLastCalledWith(
+		context.editor,
+		SHOWN.scrollTop,
+		SHOWN.scrollLeft,
+		SHOWN.scrollAnchor,
 	);
-	editor.destroy();
+	// Each position must be applied before the next one is read.
+	expect(setScrollPosition.mock.invocationCallOrder[0]).toBeLessThan(
+		getScrollPosition.mock.invocationCallOrder[1],
+	);
+	context.editor.destroy();
 });
 
-it("restores the saved offset when another file is shown or the editor is hidden", () => {
-	const { context, editor, file, restorePixels } = setup();
+it("restores the saved position when another file is shown or the editor is hidden", () => {
+	const { context, editor, file, restoreSaved } = setup();
 	const other = createFile("other file");
 	context.applyFileToEditor(other);
-	expect(restorePixels).toHaveBeenLastCalledWith(other);
+	expect(restoreSaved).toHaveBeenLastCalledWith(other);
 
 	Object.defineProperty(editor.scrollDOM, "clientHeight", { value: 0 });
 	context.applyFileToEditor(other, { forceRecreate: true });
-	expect(restorePixels).toHaveBeenCalledTimes(2);
+	expect(restoreSaved).toHaveBeenCalledTimes(2);
 
 	context.applyFileToEditor(file);
-	expect(restorePixels).toHaveBeenLastCalledWith(file);
+	expect(restoreSaved).toHaveBeenLastCalledWith(file);
 	editor.destroy();
 });
 
@@ -81,7 +86,9 @@ function setup() {
 		configurable: true,
 		value: 700,
 	});
-	const restorePixels = vi.fn();
+	const restoreSaved = vi.fn();
+	const getScrollPosition = vi.fn(() => SHOWN);
+	const setScrollPosition = vi.fn();
 	const empty = () => [];
 	const noop = () => {};
 	const context = vm.createContext({
@@ -122,14 +129,23 @@ function setup() {
 		suppressCursorReveal: noop,
 		syncCommandKeymap: noop,
 		syncEmmetForFile: noop,
-		restoreFileScrollPosition: restorePixels,
+		getScrollPosition,
+		setScrollPosition,
+		restoreFileScrollPosition: restoreSaved,
 		warnRecoverable: (_message: string, error: unknown) => {
 			throw error;
 		},
 	}) as ViewportContext;
 	// Run the real functions with a real EditorView; omit the rest of the app.
 	vm.runInContext(getManagerFunctions(), context);
-	return { context, editor, file, restorePixels };
+	return {
+		context,
+		editor,
+		file,
+		restoreSaved,
+		getScrollPosition,
+		setScrollPosition,
+	};
 }
 
 function getManagerFunctions(): string {

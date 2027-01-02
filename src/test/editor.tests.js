@@ -1,3 +1,4 @@
+import fsOperation from "fileSystem";
 import { history, isolateHistory, redo, undo } from "@codemirror/commands";
 import { javascript } from "@codemirror/lang-javascript";
 import {
@@ -59,6 +60,8 @@ import quickToolsActions, {
 } from "handlers/quickTools";
 import EditorFile from "lib/editorFile";
 import keyBindings, { CODEMIRROR_COMMAND_NAMES } from "lib/keyBindings";
+import restoreFiles from "lib/restoreFiles";
+import saveState from "lib/saveState";
 import settings from "lib/settings";
 import { TestRunner } from "./tester";
 
@@ -1543,50 +1546,61 @@ export async function runCodeMirrorTests(writeOutput) {
 	});
 
 	runner.test("Rebuilding a wrapped file keeps its top text", async (test) => {
-		const { activeFile: previousFile } = editorManager;
-		const { textWrap } = settings.value;
-		const text = Array.from(
-			{ length: 200 },
-			(_, index) => `${index} ${"word ".repeat((index * 37) % 180)}`,
-		).join("\n");
-		const file = new EditorFile("wrapped.txt", { text, isUnsaved: false });
-
-		try {
-			await settings.update({ textWrap: true }, false);
-			file.makeActive();
-			await new Promise((resolve) => setTimeout(resolve, 300));
-			const { editor } = editorManager;
-			// Show every line on the way, so that their measured heights differ
-			// from the estimates a rebuilt state starts with.
-			const { scrollDOM } = editor;
-			for (let step = 0; step < 300; step++) {
-				if (editor.viewport.from > text.length / 2) break;
-				scrollDOM.scrollTop += scrollDOM.clientHeight;
-				await new Promise(requestAnimationFrame);
-			}
-			await new Promise((resolve) => setTimeout(resolve, 500));
-			const position = getTopPosition(editor);
-			const top = editor.coordsAtPos(position).top;
-			test.assert(position > text.length / 2, "The file should be scrolled");
-
+		await withScrolledWrappedFile(test, async (file, checkTopText) => {
 			// Startup does both in a row once plugins finish loading.
 			editorManager.reapplyActiveFile();
 			editorManager.emit("file-loaded", file);
-
-			for (let frame = 0; frame < 20; frame++) {
-				await new Promise(requestAnimationFrame);
-				const coords = editor.coordsAtPos(position);
-				test.assert(
-					coords && Math.abs(coords.top - top) < editor.defaultLineHeight,
-					`The top text moved on frame ${frame}`,
-				);
-			}
-		} finally {
-			await settings.update({ textWrap }, false);
-			await file.remove(true);
-			previousFile?.makeActive();
-		}
+			await checkTopText();
+		});
 	});
+
+	runner.test("Reopening a wrapped tab keeps its top text", async (test) => {
+		await withScrolledWrappedFile(test, async (file, checkTopText) => {
+			const other = new EditorFile("other.txt", {
+				text: "other",
+				isUnsaved: false,
+			});
+			try {
+				other.makeActive();
+				await new Promise((resolve) => setTimeout(resolve, 300));
+				file.makeActive();
+				await checkTopText();
+			} finally {
+				await other.remove(true);
+			}
+		});
+	});
+
+	runner.test(
+		"Restarting with a wrapped file keeps its top text",
+		async (test) => {
+			const restart = async (file, checkTopText) => {
+				saveState();
+				const saved = JSON.parse(localStorage.files).find(
+					({ id }) => id === file.id,
+				);
+				// A start restores the session from its record and the cached text.
+				const id = `${file.id}-restarted`;
+				await fsOperation(CACHE_STORAGE).createFile(
+					id,
+					file.session.doc.toString(),
+				);
+				try {
+					await restoreFiles([{ ...saved, id, render: true }]);
+					test.assertEqual(editorManager.activeFile.id, id);
+					await checkTopText();
+					editorManager.reapplyActiveFile();
+					editorManager.emit("file-loaded", editorManager.activeFile);
+					await checkTopText();
+				} finally {
+					await editorManager.getFile(id, "id")?.remove(true);
+				}
+			};
+			// The canvas renderer only estimates heights in long files.
+			await withScrolledWrappedFile(test, restart, 2000);
+		},
+		30000,
+	);
 
 	runner.test("Viewport info", async (test) => {
 		await withEditor(test, async (view) => {
@@ -1938,6 +1952,50 @@ export async function runCodeMirrorTests(writeOutput) {
 	});
 
 	return await runner.run(writeOutput);
+}
+
+async function withScrolledWrappedFile(test, run, lineCount = 200) {
+	const { activeFile: previousFile } = editorManager;
+	const { textWrap } = settings.value;
+	const text = Array.from(
+		{ length: lineCount },
+		(_, index) => `${index} ${"word ".repeat((index * 37) % 180)}`,
+	).join("\n");
+	const file = new EditorFile("wrapped.txt", { text, isUnsaved: true });
+
+	try {
+		await settings.update({ textWrap: true }, false);
+		file.makeActive();
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		const { editor } = editorManager;
+		// Show every line on the way, so that their measured heights differ
+		// from the estimates a rebuilt state starts with.
+		const { scrollDOM } = editor;
+		for (let step = 0; step < 300; step++) {
+			if (editor.viewport.from > text.length / 2) break;
+			scrollDOM.scrollTop += scrollDOM.clientHeight;
+			await new Promise(requestAnimationFrame);
+		}
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		const position = getTopPosition(editor);
+		const top = editor.coordsAtPos(position).top;
+		test.assert(position > text.length / 2, "The file should be scrolled");
+
+		await run(file, async () => {
+			for (let frame = 0; frame < 20; frame++) {
+				await new Promise(requestAnimationFrame);
+				const coords = editor.coordsAtPos(position);
+				test.assert(
+					coords && Math.abs(coords.top - top) < editor.defaultLineHeight,
+					`The top text moved on frame ${frame}`,
+				);
+			}
+		});
+	} finally {
+		await settings.update({ textWrap }, false);
+		await file.remove(true);
+		previousFile?.makeActive();
+	}
 }
 
 function getTopPosition(view) {

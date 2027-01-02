@@ -307,6 +307,7 @@ it("restores populated and empty recovery caches as usable documents for every f
 			editable: protocol !== "https",
 			encoding: "utf-16le",
 			scrollTop: 120,
+			scrollAnchor: { pos: 5, offset: -3 },
 			cursorPos: { ranges: [{ from: text ? 5 : 0, to: text ? 5 : 0 }] },
 		};
 	});
@@ -334,6 +335,7 @@ it("restores populated and empty recovery caches as usable documents for every f
 		])
 			expect(file[key]).toBe(record[key]);
 		expect(file.lastScrollTop).toBe(120);
+		expect(file.lastScrollAnchor).toEqual(record.scrollAnchor);
 		expect(file.canSave).toBe(true);
 		expect(f.read).toHaveBeenCalledWith(file.cacheFile, "utf-8");
 	}

@@ -94,6 +94,7 @@ import colorView from "cm/colorView";
 import {
 	getAllFolds,
 	getDocText,
+	getScrollPosition,
 	restoreFolds,
 	restoreSelection,
 	setScrollPosition,
@@ -3366,16 +3367,12 @@ async function EditorManager($header, $body) {
 		if (scheduleLsp) scheduleLspForFile(file);
 	}
 
-	/**
-	 * Where the editor is scrolled, as a document position, if it already shows
-	 * this file. Applying a state resets CodeMirror's measured line heights, so
-	 * a pixel offset would land on other text until they are measured again.
-	 */
+	/** Where the editor is scrolled, if it already shows this file. */
 	function getShownViewport(file) {
 		const isShown =
 			editor.scrollDOM?.clientHeight > 0 &&
 			editor.state.doc === getRawEditorState(file.session)?.doc;
-		return isShown ? (editor.scrollSnapshot?.() ?? null) : null;
+		return isShown ? getScrollPosition(editor) : null;
 	}
 
 	function restoreViewport(file, viewport) {
@@ -3385,10 +3382,15 @@ async function EditorManager($header, $body) {
 		}
 		cancelPendingScrollRestore();
 		suppressCursorReveal(450);
-		editor.dispatch({ effects: viewport });
-		// Reading the layout scrolls there now instead of on the next frame, as
-		// the file may be applied again or its scroll position saved before that.
-		editor.elementAtHeight(0);
+		const { scrollTop, scrollLeft, scrollAnchor } = viewport;
+		setScrollPosition(editor, scrollTop, scrollLeft, scrollAnchor);
+	}
+
+	function keepScrollPosition(file, view) {
+		const { scrollTop, scrollLeft, scrollAnchor } = getScrollPosition(view);
+		file.lastScrollTop = scrollTop;
+		file.lastScrollLeft = scrollLeft;
+		file.lastScrollAnchor = scrollAnchor;
 	}
 
 	function restoreFileScrollPosition(file) {
@@ -3401,17 +3403,19 @@ async function EditorManager($header, $body) {
 		const fileId = file.id;
 		const top = hasTop ? file.lastScrollTop : undefined;
 		const left = hasLeft ? file.lastScrollLeft : undefined;
+		const anchor = file.lastScrollAnchor;
 
 		const apply = () => {
 			if (manager.activeFile?.id !== fileId) return;
 			suppressCursorReveal(450);
-			setScrollPosition(editor, top, left);
+			setScrollPosition(editor, top, left, anchor);
 
 			const scroller = editor?.scrollDOM;
 			if (scroller) {
 				lockScrollbarScrollPosition(
 					{
-						top: hasTop ? scroller.scrollTop : undefined,
+						// The offset of the anchor changes as lines are measured.
+						top: hasTop && !anchor ? scroller.scrollTop : undefined,
 						left: hasLeft ? scroller.scrollLeft : undefined,
 					},
 					450,
@@ -3798,8 +3802,7 @@ async function EditorManager($header, $body) {
 		if (file?.type !== "editor" || !file.loaded || file.loading) return;
 
 		file.session = editor.state;
-		file.lastScrollTop = editor.scrollDOM?.scrollTop ?? 0;
-		file.lastScrollLeft = editor.scrollDOM?.scrollLeft ?? 0;
+		keepScrollPosition(file, editor);
 		applyFileToEditor(file, { forceRecreate: true });
 	}
 
@@ -4419,8 +4422,7 @@ async function EditorManager($header, $body) {
 		) {
 			const sourceEditor = sourcePane.editor;
 			file.session = getRawEditorState(sourceEditor?.state);
-			file.lastScrollTop = sourceEditor?.scrollDOM?.scrollTop || 0;
-			file.lastScrollLeft = sourceEditor?.scrollDOM?.scrollLeft || 0;
+			keepScrollPosition(file, sourceEditor);
 		}
 
 		insertFileIntoPane(file, targetPane, index);
@@ -5278,8 +5280,7 @@ async function EditorManager($header, $body) {
 		const prev = paneActiveFile;
 		if (prev?.type === "editor" && prev.loaded && !prev.loading) {
 			prev.session = getRawEditorState(pane.editor.state);
-			prev.lastScrollTop = pane.editor.scrollDOM?.scrollTop || 0;
-			prev.lastScrollLeft = pane.editor.scrollDOM?.scrollLeft || 0;
+			keepScrollPosition(prev, pane.editor);
 			window.setTimeout(() => {
 				prev.flushCacheWrite?.().catch((error) => {
 					warnRecoverable(

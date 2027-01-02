@@ -68,8 +68,9 @@ export default function saveState() {
 
 		// Scroll per file:
 		// - Active file uses live scroll from EditorView
-		// - Inactive files use lastScrollTop/Left captured on tab switch
+		// - Inactive files use the last scroll position captured on tab switch
 		let scrollTop, scrollLeft;
+		let scrollAnchor = file.lastScrollAnchor;
 		if (!file.loaded) {
 			scrollTop =
 				typeof file.lastScrollTop === "number" ? file.lastScrollTop : 0;
@@ -79,6 +80,7 @@ export default function saveState() {
 			const sp = getScrollPosition(editor);
 			scrollTop = sp.scrollTop;
 			scrollLeft = sp.scrollLeft;
+			scrollAnchor = sp.scrollAnchor;
 		} else {
 			scrollTop =
 				typeof file.lastScrollTop === "number" ? file.lastScrollTop : 0;
@@ -105,6 +107,7 @@ export default function saveState() {
 			cursorPos,
 			scrollTop,
 			scrollLeft,
+			scrollAnchor,
 			editable: file.editable,
 			encoding: file.encoding,
 			eol: file.eol,

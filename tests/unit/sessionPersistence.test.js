@@ -18,7 +18,11 @@ const runtime = vi.hoisted(() => {
 
 vi.mock("cm/editorUtils", () => ({
 	getAllFolds: vi.fn(() => []),
-	getScrollPosition: vi.fn(() => ({ scrollTop: 0, scrollLeft: 0 })),
+	getScrollPosition: vi.fn(() => ({
+		scrollTop: 300,
+		scrollLeft: 0,
+		scrollAnchor: { pos: 42, offset: -6 },
+	})),
 	getSelection: vi.fn(() => ({
 		ranges: [{ from: 0, to: 0 }],
 		mainIndex: 0,
@@ -189,6 +193,7 @@ describe("file session persistence", () => {
 		};
 		file.lastScrollTop = 120;
 		file.lastScrollLeft = 8;
+		file.lastScrollAnchor = { pos: 20, offset: -4 };
 		globalThis.editorManager.files.push(file);
 		globalThis.editorManager.activeFile = file;
 
@@ -198,6 +203,28 @@ describe("file session persistence", () => {
 		expect(savedFile.cursorPos).toEqual(file.restoredSelection);
 		expect(savedFile.scrollTop).toBe(120);
 		expect(savedFile.scrollLeft).toBe(8);
+		expect(savedFile.scrollAnchor).toEqual({ pos: 20, offset: -4 });
+	});
+
+	it("saves the text at the top of the editor for shown and hidden tabs", () => {
+		const shown = createOpenFile("file:///shown.js", {});
+		const { files } = globalThis.editorManager;
+		files.push(shown);
+		const hidden = createOpenFile("file:///hidden.js", {});
+		hidden.lastScrollAnchor = { pos: 7, offset: -2 };
+		files.push(hidden);
+		for (const file of files) file.loaded = true;
+		globalThis.editorManager.activeFile = shown;
+
+		saveState();
+
+		const anchors = JSON.parse(localStorage.files).map(
+			(file) => file.scrollAnchor,
+		);
+		expect(anchors).toEqual([
+			{ pos: 42, offset: -6 },
+			{ pos: 7, offset: -2 },
+		]);
 	});
 });
 
